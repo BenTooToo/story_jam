@@ -2,6 +2,17 @@
 
 ## 导出
 
+Windows（PowerShell，在工程根目录运行；`-Godot` 指向 Godot 4.7 带 `_console` 的 exe，也可以设环境变量 `GODOT`）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File bilibili\export_web.ps1 -Godot "D:\Godot\Godot_v4.7-stable_win64_console.exe"
+```
+
+默认导出到「桌面\story_jam导出\B站版」下的 `story_jam_web\` 和 `story_jam_web.zip`，可以用 `-Dest` 改。
+第一次用要在 Godot 编辑器里装 Web 导出模板。zip 超过 50MB 脚本会提醒（见下面「体积」）。
+
+Mac：
+
 ```bash
 bash bilibili/export_web.sh
 ```
@@ -62,6 +73,9 @@ bash bilibili/export_web.sh
   跳舞关的谱面时间按播放位置减掉输出延迟算，缓冲大小不影响判定。帧率也不锁 30（音游判定按帧走）。
 
 ## 体积
+
+**Toy 默认最大 50MB**（《Toy 开发者 FAQ》），现在的 zip 约 77MB，上传前要先在发布平台【创作者设置】申请更大包体，
+或者把包压到 50MB 以内（见本节最后）。
 
 pck 约 59MB，几乎全是曲子（mp3 约 26MB）和隐藏关的三段背景视频（ogv 25MB），这些本来就压过，所以 pck 不再 gzip。
 引擎 wasm 39.5MB，gzip 后 10MB（`index.wasm.gz.bin`）。
