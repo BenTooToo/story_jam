@@ -3,9 +3,11 @@ extends CanvasLayer
 ## - 片尾：「感谢游玩」+ 已达成几个结局 + 这条线的作者 + 全部作者，配了的话再加投票入口
 ##   （Toy.VOTE_OPUS_ID）和作者们的其他作品（Toy.OTHER_TOYS）。点别的地方（或按空格）继续。
 ## - 开局前：第一次进游戏弹一次「喜欢的话，可以关注一下我们」，直接点别处就跳过，之后不再弹。
-## - 第二条线前：打完一条线、第一次去玩另一条线时弹（每次打开游戏最多一次，已经关注了就不弹）。
-##   正中一个大按钮「去关注，然后继续」：跳到上传者主页，回来后自动确认关注、谢一句就开始；
-##   右下角一个小的「先不了，直接玩」。点别处不会关掉，但随时能跳过。
+## - 第二条线前：打完一条线、第一次去玩另一条线时弹（每次打开游戏最多一次，已经关注了就不弹）。两页：
+##   1. 正中一个大按钮「去关注本2兔」：跳到上传者（Toy.UPLOADER）主页，回来后自动确认关注；
+##   2. 确认关注了（或者点过「去关注」又点了「继续」：手机浏览器里查不到关注状态），换成「本期视频的参与者」：
+##      另外三位作者的名字，点了去各自主页，底下「继续游戏」。
+##   第一页右下角有「先不了，直接玩」，第二页有「继续游戏」。点别处不会关掉，但随时能跳过（Esc 也行）。
 ## 都不锁内容：Toy 规定不得以锁死基础功能为条件提供附加体验，违反会下架。
 ## 用法：await ThanksCard.show_on(self, "ben")    await ThanksCard.show_follow_prompt(self)
 ##       await ThanksCard.show_second_route_prompt(self, "mumu")
@@ -38,6 +40,8 @@ var _root: Control
 var _links: Array[CanvasLayer] = []
 var _ready_for_input := false
 var _done := false
+## 文字、按钮加在这里面；第二条线那张翻页时整个换掉
+var _holder: Control
 var _buttons: Array[Dictionary] = []   # {node: Control, label: Label, action: Callable, color: Color}
 var _hover: Dictionary = {}
 # 第二条线那张
@@ -45,7 +49,8 @@ var _follow_label: Label
 var _skip_label: Label
 var _status: Label
 var _asked_follow := false
-var _thanked := false
+## 第二条线那张翻到了「本期视频的参与者」
+var _crew := false
 var _recheck := 0.0
 
 
@@ -104,6 +109,7 @@ func _ready() -> void:
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
+	_holder = _root
 	var bg := ColorRect.new()
 	bg.color = Color(0.03, 0.03, 0.045)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -154,17 +160,55 @@ func _build_ending() -> void:
 
 
 func _build_second() -> void:
+	_holder = _new_page()
 	var title := _label("要去另一条线了", 70.0, 22, TITLE_COLOR)
 	title.add_theme_constant_override("outline_size", 5)
 	_label("另一条线是另外两位作者的故事", 108.0, 13, DIM)
-	_label("喜欢的话，关注一下我们再继续吧", 128.0, 13, DIM)
-	_follow_label = _big_button("去关注，然后继续", Rect2(200.0, 164.0, 240.0, 42.0), _on_follow)
-	_add_links(226.0, 14, "-", [])
-	_status = _label("也可以点下面那条栏里的「关注」" if Toy.in_app() else "", 266.0, 12, DIM)
-	_skip_label = _corner_button("先不了，直接玩 ›", Rect2(440.0, 318.0, 190.0, 24.0), _close)
+	_label("喜欢的话，关注一下%s再继续吧" % Toy.UPLOADER, 128.0, 13, DIM)
+	_follow_label = _big_button("去关注" + Toy.UPLOADER, Rect2(200.0, 166.0, 240.0, 42.0), _on_follow)
+	_status = _label("也可以点下面那条栏里的「关注」" if Toy.in_app() else "", 226.0, 12, DIM)
+	_skip_label = _corner_button("先不了，直接玩 ›", Rect2(440.0, 318.0, 190.0, 24.0), _on_continue)
 	# 进来时可能已经关注了（关注状态在选线界面就问过了，这里再问一次，最新的为准）
 	Toy.relation_changed.connect(_on_relation)
 	Toy.ask_relation()
+
+
+## 第二页：本期视频的参与者（除了上传者以外的三位）
+func _build_crew() -> void:
+	_crew = true
+	_clear_page()
+	_holder = _new_page()
+	var title := _label("谢谢关注！" if Toy.following else "本期视频的参与者", 70.0, 22, TITLE_COLOR)
+	title.add_theme_constant_override("outline_size", 5)
+	if Toy.following:
+		_label("本期视频的参与者", 112.0, 14, DIM)
+	var others: Array = []
+	for author in Toy.AUTHORS:
+		if author != Toy.UPLOADER:
+			others.append(author)
+	_add_links(150.0, 20, "-", others, false)
+	_label("点名字去主页，喜欢的话也关注一下他们", 190.0, 12, DIM)
+	_big_button("继续游戏", Rect2(240.0, 236.0, 160.0, 38.0), _close)
+	_holder.modulate.a = 0.0
+	create_tween().tween_property(_holder, "modulate:a", 1.0, 0.4)
+
+
+func _new_page() -> Control:
+	var page := Control.new()
+	page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	page.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(page)
+	return page
+
+
+func _clear_page() -> void:
+	_set_hover({})
+	_buttons.clear()
+	for links in _links:
+		links.queue_free()
+	_links.clear()
+	if _holder != _root:
+		_holder.queue_free()
 
 
 func _on_follow() -> void:
@@ -172,23 +216,27 @@ func _on_follow() -> void:
 	_asked_follow = true
 	_recheck = RECHECK_EVERY
 	_follow_label.text = "关注好了就回来"
-	_status.text = "关注以后回到这里会自动开始"
+	_status.text = "关注以后回到这里会自动继续"
 	_skip_label.text = "继续 ›"
 
 
+## 右下角那个：没点过「去关注」就是直接开始；点过了（可能查不到关注状态）就先翻到参与者那页
+func _on_continue() -> void:
+	if _asked_follow and not _crew:
+		_build_crew()
+	else:
+		_close()
+
+
 func _on_relation() -> void:
-	if _done or _thanked or not Toy.following:
+	if _done or _crew or not Toy.following:
 		return
-	_thanked = true
-	_follow_label.text = "谢谢关注！"
-	_status.text = ""
 	Sfx.play(self, Sfx.blip(660.0, 1320.0, 0.25, 0.4), -6.0)
-	await get_tree().create_timer(1.0).timeout
-	_close()
+	_build_crew()
 
 
 func _process(delta: float) -> void:
-	if not second or not _asked_follow or _done:
+	if not second or not _asked_follow or _crew or _done:
 		return
 	_recheck -= delta
 	if _recheck <= 0.0:
@@ -216,7 +264,7 @@ func _link_row(y: float, size: int, parts: Array) -> void:
 	row.size = Vector2(640.0, size + 10.0)
 	row.add_theme_constant_override("separation", 0)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(row)
+	_holder.add_child(row)
 	for part: Array in parts:
 		var lbl := _styled(str(part[0]), size, DIM if typeof(part[1]) == TYPE_NIL else LINK)
 		row.add_child(lbl)
@@ -236,7 +284,7 @@ func _big_button(text: String, rect: Rect2, action: Callable) -> Label:
 	box.position = rect.position
 	box.size = rect.size
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(box)
+	_holder.add_child(box)
 	var lbl := _styled(text, 18, TITLE_COLOR)
 	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -252,7 +300,7 @@ func _corner_button(text: String, rect: Rect2, action: Callable) -> Label:
 	lbl.position = rect.position
 	lbl.size = rect.size
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_root.add_child(lbl)
+	_holder.add_child(lbl)
 	_buttons.append({node = lbl, label = lbl, action = action, color = DIM})
 	return lbl
 
@@ -316,7 +364,7 @@ func _label(text: String, y: float, size: int, color: Color) -> Label:
 	lbl.size = Vector2(640.0, size + 12.0)
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(lbl)
+	_holder.add_child(lbl)
 	return lbl
 
 
@@ -329,8 +377,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		# 这张点别处不关：回车 / 空格 = 去关注，Esc = 先不了
 		if key and event.physical_keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
 			get_viewport().set_input_as_handled()
-			if _asked_follow:
+			if _crew:
 				_close()
+			elif _asked_follow:
+				_on_continue()
 			else:
 				_on_follow()
 		elif key and event.physical_keycode == KEY_ESCAPE:
