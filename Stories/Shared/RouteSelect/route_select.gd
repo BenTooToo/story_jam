@@ -3,6 +3,7 @@ extends Node
 ## 两条线打完都会通过 Session.back_to_route_select() 回到这里。
 ##
 ## 网页版（B 站 Toy）多几样：第一次进来先弹一次关注卡片（可以直接跳过）；
+## 打完一条线、去玩另一条线时再弹一次关注卡片（还没关注才弹，也可以跳过，见 thanks_card.gd）；
 ## 最底下一行感谢语 + 作者们的主页链接；
 ## 左上角版本号（玩家反馈时好对版本）；右上角「画质：标准 / 流畅」，点一下切换，立即生效。
 
@@ -20,6 +21,8 @@ const ROUTE_SCENES: Array[String] = [
 	"res://Stories/Bentootoo/game.tscn",
 	"res://Stories/Shared/game.tscn",
 ]
+## 和 ThanksCard.ROUTE_ENDINGS、Toy.ROUTE_AUTHORS 的键一样
+const ROUTE_IDS: Array[String] = ["ben", "mumu"]
 
 var _corner: CanvasLayer
 var _links: CanvasLayer
@@ -42,6 +45,12 @@ func _ready() -> void:
 	menu.can_go_back = false
 	add_child(menu)
 	var route: int = await menu.mode_chosen
+	# 关注卡片盖在上面时，底下这行链接和右上角的画质别被点到
+	_quality = null
+	for layer_node: CanvasLayer in [_corner, _links]:
+		if layer_node != null:
+			layer_node.visible = false
+	await ThanksCard.show_second_route_prompt(self, ROUTE_IDS[route])
 	get_tree().change_scene_to_file(ROUTE_SCENES[route])
 
 

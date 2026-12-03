@@ -9,8 +9,10 @@ extends Node
 ##   几首 3～4 分钟的曲子就能把手机 App 撑到闪退。
 ## - 作者们的主页 / 介绍视频的跳转，和「喜欢的话可以关注我们」那行感谢语（thanks_text）。
 ##
-## 不会因为没关注、没三连锁住任何内容（Toy 规定，违反会下架），这些只用来改一句感谢的话。
-## SDK 只查得到玩家有没有关注这个 Toy 的上传者（小名是木木），查不到另外两位。
+## 不会因为没关注、没三连锁住任何内容（Toy 规定：不得以锁死基础功能为条件提供附加体验，违反会下架）。
+## 关注只用来改一句感谢的话，和打完一条线、去玩另一条线前弹一次的关注卡片（可以跳过，thanks_card.gd）。
+## SDK 只查得到玩家有没有关注这个 Toy 的上传者（小名是木木），查不到另外几位；SDK 也没有「一键关注」，
+## 关注要跳到主页去点，或者点 App 底下那条栏里的快捷关注。
 
 signal relation_changed
 
@@ -23,6 +25,14 @@ const AUTHOR_MID := "1876827674"
 const ROUTE_AUTHORS := {"ben": ["本2兔", "罗马特"], "mumu": ["小名是木木", "小高星"]}
 ## 这个游戏的介绍视频。视频还没发就留空，「介绍视频」按钮自己会藏起来。
 const VIDEO_BVID := ""
+## 作者们的其他 Toy（站内 Toy 之间互相跳转是允许的；不能放广告、不能跳站外）。
+## 每项 {title = "《游戏名》", slug = "Toy 的访问路径"}：链接 https://www.bilibili.com/toy/<slug>/index.html 里的那段。
+## 空着就不显示「作者的其他作品」那一行。
+const OTHER_TOYS: Array[Dictionary] = []
+## 投票用的 B 站动态（图文 / opus）id：在 B 站发一条带「投票」的动态，把链接 https://www.bilibili.com/opus/<id> 里的数字填这里。
+## SDK 不能发评论、也读不到投票结果，所以游戏里只放一个入口，票投在 B 站那条动态里，结果也在那里看。
+## 空着就不显示投票入口。
+const VOTE_OPUS_ID := ""
 const MAX_FPS := 60
 ## 超过这么多秒的声音改成流式播放
 const STREAM_LONGER_THAN := 10.0
@@ -115,6 +125,25 @@ func open_bilibili(type: String, id: String, url: String) -> void:
 
 func open_author_page(mid := AUTHOR_MID) -> void:
 	open_bilibili("space", mid, "https://space.bilibili.com/" + mid)
+
+
+## 另一个 Toy（同站跳转，允许）
+func open_toy(slug: String) -> void:
+	open_bilibili("toy", slug, "https://www.bilibili.com/toy/%s/index.html" % slug)
+
+
+func has_vote() -> bool:
+	return VOTE_OPUS_ID != ""
+
+
+func open_vote() -> void:
+	if has_vote():
+		open_bilibili("opus", VOTE_OPUS_ID, "https://www.bilibili.com/opus/" + VOTE_OPUS_ID)
+
+
+## 在 B 站 App 里（Toy 页面下面有评论栏、快捷关注）
+func in_app() -> bool:
+	return is_web() and bool(JavaScriptBridge.eval("/BiliApp/i.test(navigator.userAgent)", true))
 
 
 func has_video() -> bool:
