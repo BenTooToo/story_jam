@@ -74,11 +74,22 @@ bash bilibili/export_web.sh
 
 ## 体积
 
-**Toy 默认最大 50MB**（《Toy 开发者 FAQ》），现在的 zip 约 77MB，上传前要先在发布平台【创作者设置】申请更大包体，
-或者把包压到 50MB 以内（见本节最后）。
+**Toy 默认最大 50MB**（《Toy 开发者 FAQ》）。超了要在发布平台【创作者设置】申请更大包体。
 
-pck 约 59MB，几乎全是曲子（mp3 约 26MB）和隐藏关的三段背景视频（ogv 25MB），这些本来就压过，所以 pck 不再 gzip。
-引擎 wasm 39.5MB，gzip 后 10MB（`index.wasm.gz.bin`）。
-`可爱的小曲.wav` 源文件 24MB，但导入设置是 QOA 压缩，进包只有 3.4MB，不用转格式。
+2026-12-03 把曲子和背景视频重新压过（原来 zip 约 77MB，pck 约 59MB）：
+- 五首歌和 `cry.mp3`：192k / 256k → 112k（libmp3lame）。跳舞关是音游，压完逐首和原文件比过解码结果：
+  长度一样、起点偏移 0 毫秒（原文件也是 ffmpeg + LAME 出的，同样带 Info 头），谱面时间不用改。
+- 三段背景视频：Theora 重新编码，`-q:v 3`（Levitating 几乎是静止画面，用 `-q:v 4`，q3 关键帧会闪），
+  分辨率、帧率不变；逐段比过画面，和原片逐帧对齐。25.4MB → 12.4MB。
+- mp3 + ogv 合计 51.2MB → 27.3MB，pck 估计约 35MB，zip 估计约 53MB，**还是略超 50MB**。
+- `可爱的小曲.wav` 源文件 24MB，但导入设置是 QOA 压缩，进包只有 3.4MB；谱面是对着它一毫秒一毫秒校的，没动。
 
-还想更小的话：三段 ogv 用更低码率重新编码（本机的 ffmpeg 没有 libtheora，要先装一个带 theora 的）。
+zip 里另外约 20MB 是引擎：`index.wasm`（39.5MB，zip 里压到约 10MB，给没有 DecompressionStream 的老浏览器兜底）
+和 `index.wasm.gz.bin`（10MB）。
+
+复现命令（Windows 上装一个带 libtheora / libmp3lame 的 ffmpeg）：
+
+```bash
+ffmpeg -i 原.mp3 -map 0:a -map_metadata -1 -c:a libmp3lame -b:a 112k 新.mp3
+ffmpeg -i 原.ogv -an -c:v libtheora -q:v 3 新.ogv
+```
