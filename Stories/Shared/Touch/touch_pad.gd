@@ -4,6 +4,8 @@ extends CanvasLayer
 ## 1. 屏幕上的按键：每个阶段开局时 use(布局名)，结束时 clear()。按下去就是往 Input 里塞一个
 ##    对应的键盘事件（keycode 和 physical_keycode 都填），所以各阶段原来读键盘的代码一行不用改。
 ##    多根手指可以同时按；手指从一个键滑到隔壁的键，会松开前一个、按下后一个。
+##    摇杆（弹幕关）是模拟摇杆：同时给出 stick（方向 + 推了多远，0～1），想要 360 度、
+##    推得越远走得越快的地方读它；它也照样按 WASD，只认键盘的代码也能用。
 ## 2. 点屏幕 = 点鼠标：项目里关掉了 Godot 自带的「触摸当鼠标」，改由这里转发。
 ##    这样按在屏幕按键上的那一下不会再变成一次鼠标点击（不然一边走路一边就把对话点过去了）。
 ##
@@ -15,6 +17,9 @@ const PANEL := preload("res://Assets/Edited/数字面板.png")
 const ARROW_P1 := preload("res://Assets/Branch/绿箭头.png")
 const ARROW_P2 := preload("res://Assets/Branch/红箭头.png")
 const FONT := preload("res://Assets/Theme/像素字体.ttf")
+## 摇杆：离中心这么远（占底座宽度的比例）以内算没推；推到这么远就是全速
+const STICK_DEAD := 0.08
+const STICK_FULL := 0.38
 ## 面板四周倒角的宽度，九宫格按这个切
 const PANEL_MARGIN := 9
 const GLYPH_IDLE := Color(0.84, 0.82, 0.78)
@@ -25,6 +30,8 @@ enum { P1, P2 }
 
 ## 触屏设备：要显示按键、提示文字也换成「点一下」
 var active := false
+## 模拟摇杆现在的推量：方向 + 长度（0 = 没推，1 = 推到底）。没有摇杆、没按着时是 ZERO。
+var stick := Vector2.ZERO
 
 var _widgets: Array[Dictionary] = []   # {kind, rect, keys, glyph, rot, text, side, fingers}
 var _finger_widget := {}               # 手指 index -> 按着的那个 widget
@@ -136,7 +143,7 @@ func _button(rect: Rect2, keys: Array, label: String, side: int) -> Dictionary:
 
 ## keys 依次是 上 下 左 右
 func _stick(rect: Rect2, keys: Array) -> Dictionary:
-	return {kind = &"stick", rect = rect, keys = keys, side = P1, fingers = [], dirs = []}
+	return {kind = &"stick", rect = rect, keys = keys, side = P1, fingers = [], dirs = [], vec = Vector2.ZERO}
 
 
 func _zone(rect: Rect2, keys: Array) -> Dictionary:
@@ -228,17 +235,22 @@ func _release(w: Dictionary, finger: int) -> void:
 	if not w.fingers.is_empty():
 		return
 	if w.kind == &"stick":
-		_set_stick_dirs(w, [])
+		_set_stick(w, Vector2.ZERO, [])
 		return
 	for k in w.keys:
 		_key(k, false)
 	_canvas.queue_redraw()
 
 
-## 摇杆：手指离中心的方向，分成八个方向；离中心太近算不动
+## 摇杆：手指相对中心的位置。模拟量（stick）按距离从死区到全速线性变大；
+## 同时分成八个方向按 WASD（离中心太近算不动），给只认键盘的代码用。
 func _aim_stick(w: Dictionary, pos: Vector2) -> void:
 	var rect: Rect2 = w.rect
 	var d := pos - rect.get_center()
+	var dist := d.length() / rect.size.x
+	var vec := Vector2.ZERO
+	if dist > STICK_DEAD:
+		vec = d.normalized() * minf(1.0, (dist - STICK_DEAD) / (STICK_FULL - STICK_DEAD))
 	var dirs: Array = []
 	if d.length() > rect.size.x * 0.12:
 		var a := d.angle()   # 右 = 0，下 = +PI/2
@@ -251,6 +263,12 @@ func _aim_stick(w: Dictionary, pos: Vector2) -> void:
 			dirs.append(2)
 		if absf(angle_difference(a, 0.0)) < PI * 0.5 - dead:
 			dirs.append(3)
+	_set_stick(w, vec, dirs)
+
+
+func _set_stick(w: Dictionary, vec: Vector2, dirs: Array) -> void:
+	w.vec = vec
+	stick = vec
 	_set_stick_dirs(w, dirs)
 
 
@@ -281,7 +299,7 @@ func _key(k: int, down: bool) -> void:
 func _release_all() -> void:
 	for w in _widgets:
 		if w.kind == &"stick":
-			_set_stick_dirs(w, [])
+			_set_stick(w, Vector2.ZERO, [])
 		w.fingers.clear()
 	for k in _key_count.keys():
 		if _key_count[k] > 0:
@@ -346,6 +364,12 @@ func _draw_stick(w: Dictionary) -> void:
 	_draw_arrow(c + Vector2(0, r), PI, size, P1, lit.has(1))
 	_draw_arrow(c + Vector2(-r, 0), PI * 1.5, size, P1, lit.has(2))
 	_draw_arrow(c + Vector2(r, 0), PI * 0.5, size, P1, lit.has(3))
+	# 摇杆头：跟着手指走，最远到全速线
+	if not w.fingers.is_empty():
+		var vec: Vector2 = w.vec
+		var knob := c + vec * rect.size.x * STICK_FULL
+		_canvas.draw_circle(knob, rect.size.x * 0.13, Color(LIT, 0.55))
+		_canvas.draw_circle(knob, rect.size.x * 0.13, LIT, false, 1.0)
 
 
 func _draw_panel(rect: Rect2, down: bool) -> void:

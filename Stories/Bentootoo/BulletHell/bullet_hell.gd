@@ -177,8 +177,12 @@ func _tick_play(delta: float) -> void:
 	var direction := Vector2(
 		float(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)),
 		float(Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)))
+	direction = direction.normalized()
+	# 手机上的模拟摇杆：360 度，推得越远走得越快（推着摇杆时它说了算，键盘那份是它顺带按的 WASD）
+	if TouchPad.stick != Vector2.ZERO:
+		direction = TouchPad.stick
 	var speed := SPEED * (0.45 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
-	heart.position += direction.normalized() * speed * delta
+	heart.position += direction * speed * delta
 	heart.position = heart.position.clamp(ARENA.position + Vector2.ONE * 8, ARENA.end - Vector2.ONE * 8)
 	immunity = maxf(0.0, immunity - delta)
 	heart.modulate.a = 0.35 if immunity > 0.0 and fmod(immunity, 0.16) < 0.08 else 1.0
