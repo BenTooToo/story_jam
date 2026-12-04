@@ -11,7 +11,8 @@
 		  或者找不到 .gz.bin，就退回原文件。资源包 index.pck 原样下载（里面的声音视频本来就压过）。
 		- 加载画面是游戏的标题画面（splash.png，导出脚本复制进来），底下一根细进度条。
 		- 在 B 站 App 里永远不全屏、不沉浸：App 底下那条有 Toy 的点赞、评论按钮，不能藏。
-		  手机浏览器（不在 App 里）第一次点屏幕时进全屏，把地址栏藏起来（浏览器只允许点击时进全屏；iPhone Safari 不支持）。
+		  手机浏览器（不在 App 里）第一次点屏幕时进全屏，把地址栏藏起来（浏览器只允许点击时进全屏；iPhone Safari 不支持）；
+		  选线界面右上角还有「全屏 / 退出全屏」（window.gameFullscreen）。
 		  手机竖着拿时提示一次「建议横屏」，点一下就收起，竖着也能玩。
 		- 左上角是版本号和导出时间：导出脚本按 bilibili/VERSION 和当前时间填进 __GAME_VERSION__。
 		- Toy SDK 的桥 window.gameToy（Godot 拿不到 Promise，见 Stories/Shared/Web/toy.gd），
@@ -219,12 +220,6 @@ window.gameToy = (function () {
 	return { run: run, get: get };
 }());
 
-// Smooth mode (选线界面右上角的「画质：流畅」): Godot sizes its canvas from window.devicePixelRatio, so a
-// phone renders every effect at its full resolution, about 2400x1080. While the game sets
-// window.gameSmooth, the ratio given out is just enough for the game to fill the window at
-// twice its own size (1280x720 on a 16:9 screen), whole pixels, never more than the real one.
-// Godot reads it every frame, so switching takes effect at once. window.gamePhone is the
-// default the game starts with.
 // 没用导出脚本导出时，版本号还是占位符 __GAME_VERSION__：不显示
 (function () {
 	const el = document.getElementById('status-version');
@@ -234,44 +229,80 @@ window.gameToy = (function () {
 	window.gameVersion = el.textContent;
 }());
 
-// 手机浏览器里第一次点屏幕就进全屏，藏掉地址栏（安卓顺便锁横屏）。浏览器只认点击 / 抬手指时请求全屏，
-// 所以做不到一打开就全屏。B 站 App 里不做：App 底下的点赞、评论栏要留着。电脑上也不做。
-// 只主动进一次：玩家自己退出全屏就不再拉回去。
-(function () {
+// 全屏。window.gameFullscreen 给游戏用（选线界面右上角「全屏 / 退出全屏」）：
+//   available：这里能不能全屏。B 站 App 里不行（App 底下的点赞、评论栏要留着），iPhone Safari 不支持。
+//   isOn() / toggle()。toggle 要在玩家点击后马上调（浏览器只允许点击时进全屏），Godot 下一帧处理点击，赶得上。
+// 另外手机浏览器里第一次点屏幕就自动进全屏、藏掉地址栏（安卓顺便锁横屏）；只主动进这一次，
+// 玩家自己退出就不再拉回去，想回来点「全屏」。电脑上不自动进。
+window.gameFullscreen = (function () {
 	const ua = navigator.userAgent || '';
 	const inApp = /BiliApp|BiliHarmony|bili-universal/i.test(ua)
 		|| !!(window.biliInjectV2 || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.biliInjectV2));
 	const phone = /Android|iPhone|iPad|iPod|Mobi/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 	const root = document.documentElement;
 	const request = root.requestFullscreen || root.webkitRequestFullscreen;
-	if (inApp || !phone || typeof request !== 'function') {
-		return;
+	const exit = document.exitFullscreen || document.webkitExitFullscreen;
+	const enabled = document.fullscreenEnabled !== false && document.webkitFullscreenEnabled !== false;
+	const available = !inApp && typeof request === 'function' && enabled;
+	let autoAt = 0;
+	function isOn() {
+		return !!(document.fullscreenElement || document.webkitFullscreenElement);
 	}
-	let tried = false;
-	function go() {
-		if (tried) {
-			return;
-		}
-		tried = true;
-		['pointerup', 'touchend', 'click'].forEach(function (t) {
-			document.removeEventListener(t, go, true);
-		});
+	function enter() {
 		try {
 			const p = request.call(root, { navigationUI: 'hide' });
 			if (p && typeof p.then === 'function') {
 				p.then(function () {
-					if (screen.orientation && typeof screen.orientation.lock === 'function') {
+					if (phone && screen.orientation && typeof screen.orientation.lock === 'function') {
 						screen.orientation.lock('landscape').catch(function () {});
 					}
 				}, function () {});
 			}
 		} catch (e) { /* not allowed here */ }
 	}
-	['pointerup', 'touchend', 'click'].forEach(function (t) {
-		document.addEventListener(t, go, true);
-	});
+	function toggle() {
+		if (!available) {
+			return;
+		}
+		// 第一次点屏幕的自动全屏和点「全屏」可能是同一下：刚自动进了就别马上又退出来
+		if (Date.now() - autoAt < 800) {
+			return;
+		}
+		if (isOn()) {
+			try {
+				const p = exit.call(document);
+				if (p && typeof p.catch === 'function') {
+					p.catch(function () {});
+				}
+			} catch (e) { /* already out */ }
+		} else {
+			enter();
+		}
+	}
+	if (available && phone) {
+		const events = ['pointerup', 'touchend', 'click'];
+		const first = function () {
+			events.forEach(function (t) {
+				document.removeEventListener(t, first, true);
+			});
+			if (!isOn()) {
+				autoAt = Date.now();
+				enter();
+			}
+		};
+		events.forEach(function (t) {
+			document.addEventListener(t, first, true);
+		});
+	}
+	return { available: available, isOn: isOn, toggle: toggle };
 }());
 
+// Smooth mode (选线界面右上角的「画质：流畅」): Godot sizes its canvas from window.devicePixelRatio, so a
+// phone renders every effect at its full resolution, about 2400x1080. While the game sets
+// window.gameSmooth, the ratio given out is just enough for the game to fill the window at
+// twice its own size (1280x720 on a 16:9 screen), whole pixels, never more than the real one.
+// Godot reads it every frame, so switching takes effect at once. window.gamePhone is the
+// default the game starts with.
 (function () {
 	const real = window.devicePixelRatio || 1;
 	window.gameSmooth = false;

@@ -80,6 +80,23 @@ func set_smooth(on: bool) -> void:
 		JavaScriptBridge.eval("window.gameSmooth = %s;" % ("true" if on else "false"), true)
 
 
+## 网页全屏（shell.html 的 window.gameFullscreen）。B 站 App 里、iPhone Safari 上不能全屏，按钮就不出。
+func can_fullscreen() -> bool:
+	return is_web() and bool(JavaScriptBridge.eval(
+		"!!(window.gameFullscreen && window.gameFullscreen.available)", true))
+
+
+func is_fullscreen() -> bool:
+	return is_web() and bool(JavaScriptBridge.eval(
+		"!!(window.gameFullscreen && window.gameFullscreen.isOn())", true))
+
+
+## 要在玩家点了之后马上调：浏览器只允许点击时进全屏。
+func toggle_fullscreen() -> void:
+	if is_web():
+		JavaScriptBridge.eval("window.gameFullscreen && window.gameFullscreen.toggle();", true)
+
+
 ## 一次性爆开的粒子：流畅模式只放 40%。
 func particles(count: int) -> int:
 	return maxi(1, int(count * SMOOTH_PARTICLES)) if smooth else count
