@@ -11,6 +11,7 @@
 		  或者找不到 .gz.bin，就退回原文件。资源包 index.pck 原样下载（里面的声音视频本来就压过）。
 		- 加载画面是游戏的标题画面（splash.png，导出脚本复制进来），底下一根细进度条。
 		- 在 B 站 App 里永远不全屏、不沉浸：App 底下那条有 Toy 的点赞、评论按钮，不能藏。
+		  手机浏览器（不在 App 里）第一次点屏幕时进全屏，把地址栏藏起来（浏览器只允许点击时进全屏；iPhone Safari 不支持）。
 		  手机竖着拿时提示一次「建议横屏」，点一下就收起，竖着也能玩。
 		- 左上角是版本号和导出时间：导出脚本按 bilibili/VERSION 和当前时间填进 __GAME_VERSION__。
 		- Toy SDK 的桥 window.gameToy（Godot 拿不到 Promise，见 Stories/Shared/Web/toy.gd），
@@ -150,7 +151,7 @@ body {
 		</noscript>
 
 		<div id="status">
-			<img id="status-splash" class="pixel" src="splash.png" alt="Story Jam">
+			<img id="status-splash" class="pixel" src="splash.png" alt="" onerror="this.remove()">
 			<div id="status-bar"><div id="status-fill"></div></div>
 			<div id="status-line"></div>
 			<div id="status-version">__GAME_VERSION__</div>
@@ -224,7 +225,52 @@ window.gameToy = (function () {
 // twice its own size (1280x720 on a 16:9 screen), whole pixels, never more than the real one.
 // Godot reads it every frame, so switching takes effect at once. window.gamePhone is the
 // default the game starts with.
-window.gameVersion = document.getElementById('status-version').textContent;
+// 没用导出脚本导出时，版本号还是占位符 __GAME_VERSION__：不显示
+(function () {
+	const el = document.getElementById('status-version');
+	if (el.textContent.indexOf('__') === 0) {
+		el.textContent = '';
+	}
+	window.gameVersion = el.textContent;
+}());
+
+// 手机浏览器里第一次点屏幕就进全屏，藏掉地址栏（安卓顺便锁横屏）。浏览器只认点击 / 抬手指时请求全屏，
+// 所以做不到一打开就全屏。B 站 App 里不做：App 底下的点赞、评论栏要留着。电脑上也不做。
+// 只主动进一次：玩家自己退出全屏就不再拉回去。
+(function () {
+	const ua = navigator.userAgent || '';
+	const inApp = /BiliApp|BiliHarmony|bili-universal/i.test(ua)
+		|| !!(window.biliInjectV2 || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.biliInjectV2));
+	const phone = /Android|iPhone|iPad|iPod|Mobi/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+	const root = document.documentElement;
+	const request = root.requestFullscreen || root.webkitRequestFullscreen;
+	if (inApp || !phone || typeof request !== 'function') {
+		return;
+	}
+	let tried = false;
+	function go() {
+		if (tried) {
+			return;
+		}
+		tried = true;
+		['pointerup', 'touchend', 'click'].forEach(function (t) {
+			document.removeEventListener(t, go, true);
+		});
+		try {
+			const p = request.call(root, { navigationUI: 'hide' });
+			if (p && typeof p.then === 'function') {
+				p.then(function () {
+					if (screen.orientation && typeof screen.orientation.lock === 'function') {
+						screen.orientation.lock('landscape').catch(function () {});
+					}
+				}, function () {});
+			}
+		} catch (e) { /* not allowed here */ }
+	}
+	['pointerup', 'touchend', 'click'].forEach(function (t) {
+		document.addEventListener(t, go, true);
+	});
+}());
 
 (function () {
 	const real = window.devicePixelRatio || 1;
