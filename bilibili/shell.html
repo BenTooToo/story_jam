@@ -165,6 +165,60 @@ body {
 		</div>
 
 		<script>
+// 启动诊断：记下启动走到了哪一步、报过什么错。卡住或失败时显示在加载画面上，玩家截图就能看出卡在哪
+// （B 站 App 里没法开调试工具）。gameBoot.step('名字') 记一步，gameBoot.error(e) 记一个错。
+window.gameBoot = (function () {
+	const t0 = Date.now();
+	const steps = [];
+	const errors = [];
+	function now() {
+		return ((Date.now() - t0) / 1000).toFixed(1) + 's';
+	}
+	return {
+		step: function (name) {
+			steps.push(now() + ' ' + name);
+		},
+		error: function (e) {
+			const text = String((e && (e.stack || e.message || e.type)) || e).split('\n').slice(0, 2).join(' | ');
+			errors.push(now() + ' ' + text.slice(0, 160));
+		},
+		errors: errors,
+		report: function () {
+			return '步骤：' + steps.slice(-8).join(' → ')
+				+ (errors.length ? '\n报错：' + errors.slice(-3).join('\n') : '\n报错：无')
+				+ '\n' + (navigator.userAgent || '').slice(0, 160);
+		},
+	};
+}());
+window.addEventListener('error', function (e) {
+	window.gameBoot.error(e.error || e.message || e);
+});
+window.addEventListener('unhandledrejection', function (e) {
+	window.gameBoot.error(e.reason);
+	if (typeof window.gameBootFail === 'function') {
+		window.gameBootFail(e.reason, true);
+	}
+});
+
+// Godot 的 user:// 存在 IndexedDB 里，启动时要先打开它；它没回应 Godot 就一直等。每次打开都记一步。
+(function () {
+	if (!window.indexedDB || typeof window.indexedDB.open !== 'function') {
+		return;
+	}
+	const realOpen = window.indexedDB.open.bind(window.indexedDB);
+	window.indexedDB.open = function (name) {
+		const req = realOpen.apply(null, arguments);
+		const tag = 'IDB ' + String(name).slice(0, 20) + ' ';
+		window.gameBoot.step(tag + '打开');
+		['success', 'error', 'blocked', 'upgradeneeded'].forEach(function (t) {
+			req.addEventListener(t, function () {
+				window.gameBoot.step(tag + t);
+			});
+		});
+		return req;
+	};
+}());
+
 // Bilibili app: the page follows the phone (auto-rotate) and is never immersive, so the app's
 // own bar stays on screen with the Toy's like and comment buttons. Landscape is only
 // suggested (#rotate, once). Toy's SDK posts it to the app; anywhere else it rejects
@@ -429,7 +483,12 @@ window.gameFullscreen = (function () {
 	}
 	if (typeof realStreaming === 'function') {
 		WebAssembly.instantiateStreaming = function (source, imports) {
-			return realStreaming.call(WebAssembly, source, imports).catch(function (e) {
+			window.gameBoot.step('编译引擎');
+			return realStreaming.call(WebAssembly, source, imports).then(function (r) {
+				window.gameBoot.step('引擎编译好了');
+				return r;
+			}, function (e) {
+				window.gameBoot.error(e);
 				console.warn('wasm streaming failed, retrying', e);
 				return again(imports);
 			}).catch(report);
@@ -455,23 +514,31 @@ const engine = new Engine(GODOT_CONFIG);
 	const started = Date.now();
 
 	let failed = false;
-	function fail(err) {
-		if (failed) {
+	let booted = false;
+	// fromRejection：没人接的 Promise 报错。启动前只有引擎 / wasm 那类的才算启动失败（B 站 SDK 自己的报错不算）。
+	function fail(err, fromRejection) {
+		if (failed || booted) {
+			return;
+		}
+		const text = err instanceof Error ? (err.name + ': ' + err.message) : (typeof err === 'string' ? err : String(err || '出了点问题。'));
+		if (fromRejection && !(err instanceof WebAssembly.RuntimeError || err instanceof WebAssembly.CompileError
+				|| err instanceof WebAssembly.LinkError || /abort|memory|wasm|allocat/i.test(text))) {
 			return;
 		}
 		failed = true;
 		console.error(err);
-		const text = err instanceof Error ? err.message : (typeof err === 'string' ? err : '出了点问题。');
 		const memory = /memory|内存|allocat/i.test(text);
 		notice.textContent = (memory ? '手机内存不够，游戏没能启动。\n关掉后台的其他应用，退出这个页面再重新打开。\n'
-			: '加载失败，请退出后重新打开。\n') + text;
+			: '加载失败，请退出后重新打开。\n') + text
+			+ '\n\n（截图发给作者就能看出卡在哪）\n' + window.gameBoot.report();
 		notice.style.display = 'block';
+		notice.style.fontSize = '12px';
+		notice.style.textAlign = 'left';
 		line.textContent = '';
 	}
 	window.gameBootFail = fail;
 	// 下载完以后还要在手机上编译、启动，慢的手机要十几秒：别让人以为卡死了。一直不动就提示退出重进。
 	let fullAt = 0;
-	let booted = false;
 	const watch = setInterval(function () {
 		if (booted || failed) {
 			clearInterval(watch);
@@ -492,27 +559,75 @@ const engine = new Engine(GODOT_CONFIG);
 		fail('这个浏览器缺少运行游戏所需的功能：\n' + missing.join('\n'));
 		return;
 	}
-	engine.startGame({
-		'onProgress': function (current, total) {
-			if (current > 0 && total > 0) {
-				const pct = Math.min(1, current / total);
-				fill.style.width = (pct * 100).toFixed(1) + '%';
-				if (pct >= 1) {
-					fullAt = fullAt || Date.now();
-					if (Date.now() - fullAt <= 12000) {
-						line.textContent = '下载好了，启动中……';
-					}
-				} else if (Date.now() - started > 15000 && pct < 0.5) {
-					line.textContent = '网有点慢，再等等……';
-				} else {
-					line.textContent = Math.floor(pct * 100) + '%';
+	// IndexedDB 预检：Godot 启动时要打开它放 user:// 存档，它不回应 Godot 就永远等着（不报错）。
+	// 先自己试开一次，3 秒没成功就不用本地存档直接启动（结局照样同步到 B 站云存档）。
+	function probeIndexedDB() {
+		return new Promise(function (resolve) {
+			let done = false;
+			function finish(ok, why) {
+				if (!done) {
+					done = true;
+					window.gameBoot.step('存档检查' + (ok ? '正常' : '：' + why + '，不用本地存档'));
+					resolve(ok);
 				}
 			}
-		},
+			setTimeout(function () {
+				finish(false, '超时');
+			}, 3000);
+			try {
+				const req = window.indexedDB.open('story_jam_probe');
+				req.onsuccess = function () {
+					try {
+						req.result.close();
+					} catch (e) { /* fine */ }
+					finish(true);
+				};
+				req.onerror = function () {
+					finish(false, '打不开');
+				};
+				req.onblocked = function () {
+					finish(false, '被占用');
+				};
+			} catch (e) {
+				finish(false, '不支持');
+			}
+		});
+	}
+
+	window.gameBoot.step('开始下载');
+	probeIndexedDB().then(function (idbOk) {
+		const override = {
+			'onProgress': onProgress,
+		};
+		if (!idbOk) {
+			override['persistentPaths'] = [];
+		}
+		return engine.startGame(override);
 	}).then(function () {
+		window.gameBoot.step('启动完成');
 		booted = true;
 		status.remove();
 	}, fail);
+
+	function onProgress(current, total) {
+		if (current > 0 && total > 0) {
+			const pct = Math.min(1, current / total);
+			fill.style.width = (pct * 100).toFixed(1) + '%';
+			if (pct >= 1) {
+				if (!fullAt) {
+					window.gameBoot.step('下载完');
+				}
+				fullAt = fullAt || Date.now();
+				if (Date.now() - fullAt <= 12000) {
+					line.textContent = '下载好了，启动中……';
+				}
+			} else if (Date.now() - started > 15000 && pct < 0.5) {
+				line.textContent = '网有点慢，再等等……';
+			} else {
+				line.textContent = Math.floor(pct * 100) + '%';
+			}
+		}
+	}
 }());
 		</script>
 	</body>
