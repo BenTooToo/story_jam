@@ -89,7 +89,9 @@ func _run_intro() -> void:
 
 # 建一个只给本场景音效用的回声总线，不动 Master
 func _setup_reverb() -> void:
-	if reverb_wet <= 0.0:
+	# 网页版不建这条总线：网页上音效走浏览器的 Web Audio（sample 模式），本来就不支持总线效果，
+	# 而运行时 add_bus 会把 Web Audio 那边的总线接线弄乱——从这一幕起所有声音都接不到输出、全哑了。
+	if reverb_wet <= 0.0 or OS.has_feature("web"):
 		return
 	AudioServer.add_bus()
 	var idx := AudioServer.bus_count - 1
